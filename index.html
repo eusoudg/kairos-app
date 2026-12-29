@@ -225,6 +225,11 @@ nav button.on{color:var(--accent);background:var(--accent-soft);font-weight:800}
 .hero .small{color:rgba(255,255,255,.88)}
 .reason{background:rgba(255,255,255,.14);border-radius:12px;padding:10px 12px;margin:10px 0 0;font-size:.92rem;text-align:left}
 .banner{width:100%;text-align:left;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:14px 16px}
+.bible-award{text-align:center;padding:10px 2px 2px}
+.bible-award .award-mark{width:76px;height:76px;margin:0 auto 16px;border-radius:24px;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);font-size:2.2rem}
+.bible-award h2{font-size:1.45rem;line-height:1.2;margin:0 0 10px}
+.bible-award .award-count{font-size:1.05rem;font-weight:800;color:var(--accent);margin:14px 0}
+.bible-award .award-verse{border-top:1px solid var(--line);margin-top:18px;padding-top:16px;font-style:italic;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -306,7 +311,8 @@ function normalizeBase(d) {
       hour: (d.reminder && Number.isInteger(d.reminder.hour) && d.reminder.hour >= 0 && d.reminder.hour <= 21) ? d.reminder.hour : 8,
       bg: !!(d.reminder && d.reminder.bg)
     },
-    theme: (d.theme === "light" || d.theme === "dark") ? d.theme : "auto"
+    theme: (d.theme === "light" || d.theme === "dark") ? d.theme : "auto",
+    bibleCelebrated: !!d.bibleCelebrated
   };
 }
 function loadDB() {
@@ -694,6 +700,30 @@ function viewCal() {
 }
 
 function bookProgress(i) { return readOf(i).length; }
+function completedBookCount() {
+  var n = 0;
+  BOOKS.forEach(function (b, i) { if (bookProgress(i) === b[1]) n++; });
+  return n;
+}
+function maybeCelebrateBible() {
+  if (db.bibleCelebrated || completedBookCount() !== BOOKS.length) return false;
+  db.bibleCelebrated = true;
+  save();
+  openModal(
+    '<div class="bible-award">' +
+      '<div class="award-mark" aria-hidden="true">✦</div>' +
+      '<p class="tag ok" style="display:inline-block;margin:0 0 12px">JORNADA CONCLUÍDA</p>' +
+      '<h2>Parabéns! Você leu a Bíblia inteira.</h2>' +
+      '<p class="muted">Do primeiro ao último livro, você concluiu sua leitura das Escrituras.</p>' +
+      '<div class="award-count">66 livros · ' + TOTAL_CHAPTERS + ' capítulos</div>' +
+      '<div class="award-verse">“Lâmpada para os meus pés é tua palavra e luz, para o meu caminho.”' +
+      '<p class="small" style="font-style:normal;margin:8px 0 0">Salmos 119:105</p></div>' +
+      '<button class="btn primary block" style="margin-top:20px" data-a="bible-celebrate-close">Continuar</button>' +
+    '</div>',
+    { type: "bible-celebration" }
+  );
+  return true;
+}
 function viewBiblia() {
   var read = 0, booksDone = 0;
   BOOKS.forEach(function (b, i) { var n = bookProgress(i); read += n; if (n === b[1]) booksDone++; });
@@ -997,7 +1027,7 @@ function buildBlob() {
   var t = db.timer ? { started: db.timer.started, acc: db.timer.acc, since: db.timer.since } : null;
   return { v: 1, sessions: mapOf(db.sessions, db.tomb.sessions), prayers: mapOf(db.prayers, db.tomb.prayers),
     verses: mapOf(db.verses, db.tomb.verses), plogs: mapOf(db.plogs, db.tomb.plogs), fasts: mapOf(db.fasts, db.tomb.fasts),
-    read: readMap(), timer: { t: t, u: db.timerU || 0 },
+    read: readMap(), bibleCelebrated: !!db.bibleCelebrated, timer: { t: t, u: db.timerU || 0 },
     ptimer: { t: db.ptimer ? { started: db.ptimer.started, acc: db.ptimer.acc, since: db.ptimer.since } : null, u: db.ptimerU || 0 },
     ftimer: { t: db.ftimer ? { start: db.ftimer.start, planned: db.ftimer.planned, reason: db.ftimer.reason } : null, u: db.ftimerU || 0 } };
 }
@@ -1040,6 +1070,7 @@ function mergeRemote(remote) {
   if (remote.ptimer) seeU(remote.ptimer.u);
   if (remote.ftimer) seeU(remote.ftimer.u);
   var before = stable(buildBlob());
+  if (remote.bibleCelebrated) db.bibleCelebrated = true;
   COLLS.forEach(function (n) { mergeColl(n, remote[n]); });
   Object.keys(remote.read || {}).forEach(function (k) {
     var e = remote.read[k], m = /^(\d+):(\d+)$/.exec(k);
@@ -1205,6 +1236,7 @@ function resetAll() {
     COLLS.forEach(function (n) { db[n].forEach(function (x) { db.tomb[n][x.id] = { u: now }; }); db[n] = []; });
     BOOKS.forEach(function (b, i) { readOf(i).forEach(function (c) { setChapter(i, c, false, now); }); });
     db.timer = null; db.timerU = now; db.ptimer = null; db.ptimerU = tick(); db.ftimer = null; db.ftimerU = tick();
+    db.bibleCelebrated = false;
   } else { db = normalize(null); db.theme = th; db.reminder = rem; }
   save(); render(); toast("Dados apagados.");
 }
@@ -1446,6 +1478,7 @@ document.addEventListener("click", function (e) {
     case "m-add": openManual(el.dataset.k); break;
     case "m-save": saveManual(); break;
     case "close": closeModal(); break;
+    case "bible-celebrate-close": closeModal(); break;
     case "s-del":
       if (confirm("Excluir este registro?")) { removeItem("sessions", id); save(); render(); }
       break;
@@ -1459,8 +1492,9 @@ document.addEventListener("click", function (e) {
       i = +el.dataset.b;
       var c = +el.dataset.c;
       setChapter(i, c, readOf(i).indexOf(c) < 0, tick()); save(); updateBookSheet(i);
+      maybeCelebrateBible();
       break;
-    case "bk-all": i = +el.dataset.b; markRange(i, 1, BOOKS[i][1]); save(); updateBookSheet(i); break;
+    case "bk-all": i = +el.dataset.b; markRange(i, 1, BOOKS[i][1]); save(); updateBookSheet(i); maybeCelebrateBible(); break;
     case "bk-clear": i = +el.dataset.b; var nowU = tick(); readOf(i).forEach(function (cc) { setChapter(i, cc, false, nowU); }); save(); updateBookSheet(i); break;
     case "pr-f": prFilter = el.dataset.f; render(); break;
     case "pr-add":
@@ -1536,6 +1570,7 @@ document.addEventListener("visibilitychange", function () { if (!document.hidden
 /* ============ Início ============ */
 initLastU();
 render();
+setTimeout(maybeCelebrateBible, 350);
 writeState();
 if (db.account && cloudSupported()) syncNow();
 setInterval(function () { if (!document.hidden && db.account) syncNow(); }, 8000);
